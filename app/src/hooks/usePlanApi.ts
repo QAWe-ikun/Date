@@ -416,16 +416,7 @@ export function usePlanApi(weeksData: WeekPlan[]) {
       if (!pullRes.ok) return { success: false, error: await pullRes.text() };
       const serverData = await pullRes.json();
 
-      // Deep merge: server data wins for conflicts (server is canonical)
-      const mergeArrays = (a: unknown[] | undefined, b: unknown[] | undefined) => {
-        if (!a || a.length === 0) return b ?? [];
-        if (!b || b.length === 0) return a;
-        return b; // server wins
-      };
-      const mergeObjects = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): Record<string, unknown> => {
-        return { ...a, ...b };
-      };
-
+      // Merge: server data supplements local data
       if (serverData.completions) setCompletion(prev => ({ ...prev, ...(serverData.completions as CompletionState) }));
       if (serverData.edits) setEdits(prev => ({ ...prev, ...(serverData.edits as EditState) }));
       if (serverData.customTasks) setCustomTasks(prev => ({ ...prev, ...(serverData.customTasks as typeof customTasks) }));
