@@ -38,7 +38,9 @@ import {
   Star,
   Settings,
   Tag,
+  Cloud,
 } from "lucide-react";
+import SyncDialog from "@/components/SyncDialog";
 import {
   getMonthCalendar,
   getMonthName,
@@ -525,9 +527,10 @@ export default function App() {
   const [view, setView] = useState<"day" | "calendar">("day");
   const [showStats, setShowStats] = useState(false);
   const [showBranchMgr, setShowBranchMgr] = useState(false);
+  const [showSync, setShowSync] = useState(false);
 
   const api = usePlanApi(WEEKS_DATA);
-  const { weeks, getWeekProgress, getTotalProgress, resetAll, customBranches, addCustomBranch, renameCustomBranch, deleteCustomBranch } = api;
+  const { weeks, getWeekProgress, getTotalProgress, resetAll, customBranches, addCustomBranch, renameCustomBranch, deleteCustomBranch, syncToken, lastSyncTime, registerDevice, syncAll } = api;
 
   const currentWeek = weeks[currentWeekIdx] ?? WEEKS_DATA[currentWeekIdx];
   const weekProgress = getWeekProgress(currentWeek.week);
@@ -559,6 +562,10 @@ export default function App() {
             <button onClick={() => setShowStats(true)} className="flex items-center gap-1.5 md:gap-2 px-2 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-white border border-stone-200/80 shadow-sm transition-all">
               <BarChart3 className="w-3.5 h-3.5 md:w-4 md:h-4 text-stone-400" />
               <span className="hidden sm:inline text-xs font-medium text-stone-500 tabular-nums">{totalProgress}%</span>
+            </button>
+            <button onClick={() => setShowSync(true)} className="relative flex items-center gap-1.5 md:gap-2 px-2 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-white border border-stone-200/80 shadow-sm transition-all" title="云同步">
+              <Cloud className={`w-3.5 h-3.5 md:w-4 md:h-4 ${syncToken ? "text-emerald-500" : "text-stone-400"}`} />
+              {syncToken && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400" />}
             </button>
             <button onClick={resetAll} className="p-1.5 md:p-2 rounded-lg md:rounded-xl text-stone-300 hover:text-red-400 hover:bg-red-50/50 transition-all" title="重置"><RotateCcw className="w-3.5 h-3.5 md:w-4 md:h-4" /></button>
           </div>
@@ -695,6 +702,16 @@ export default function App() {
 
       {/* Branch Manager */}
       <BranchManager open={showBranchMgr} onClose={() => setShowBranchMgr(false)} customBranches={customBranches} onAdd={addCustomBranch} onRename={renameCustomBranch} onDelete={deleteCustomBranch} />
+
+      {/* Cloud Sync */}
+      <SyncDialog
+        open={showSync}
+        onClose={() => setShowSync(false)}
+        syncToken={syncToken}
+        onRegister={async () => { await registerDevice(); }}
+        onSync={async () => await syncAll()}
+        lastSyncTime={lastSyncTime}
+      />
     </div>
   );
 }

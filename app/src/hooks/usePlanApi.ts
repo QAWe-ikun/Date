@@ -11,6 +11,8 @@ const SK = {
   kimi: "study-plan-kimi-urls-v2",
   branches: "study-plan-custom-branches-v2",
   active: "study-plan-active-branches-v2",
+  syncToken: "study-plan-sync-token",
+  lastSyncTime: "study-plan-last-sync-time",
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -31,20 +33,24 @@ function nextId(existing: CustomBranch[]): string {
 const API_BASE = "http://localhost:3001/api";
 let apiAvailable: boolean | null = null;
 
+function getAuthHeaders(): Record<string, string> | undefined {
+  const token = localStorage.getItem(SK.syncToken);
+  return token ? { Authorization: `Bearer ${token}` } : undefined;
+}
+
 async function apiGet(path: string): Promise<unknown> {
-  const res = await fetch(`${API_BASE}${path}`, { signal: AbortSignal.timeout(3000) });
+  const headers = getAuthHeaders();
+  const res = await fetch(`${API_BASE}${path}`, { signal: AbortSignal.timeout(3000), headers });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
 async function apiPost(path: string, body: unknown): Promise<void> {
-  await fetch(`${API_BASE}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
+  const headers = { "Content-Type": "application/json", ...getAuthHeaders() };
+  await fetch(`${API_BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
 }
 async function apiDel(path: string, body?: unknown): Promise<void> {
-  await fetch(`${API_BASE}${path}`, {
-    method: "DELETE", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
-  });
+  const headers = { "Content-Type": "application/json", ...getAuthHeaders() };
+  await fetch(`${API_BASE}${path}`, { method: "DELETE", headers, body: body ? JSON.stringify(body) : undefined });
 }
 
 // ─── Hook ───
@@ -384,6 +390,79 @@ export function usePlanApi(weeksData: WeekPlan[]) {
     setActiveBranches({});
   }, []);
 
+  // ─── Cloud sync ───
+  const [syncToken, setSyncToken] = useState<string | null>(() => localStorage.getItem(SK.syncToken));
+  const [lastSyncTime, setLastSyncTime] = useState<string | null>(() => localStorage.getItem(SK.lastSyncTime));
+
+  const registerDevice = useCallback(async (): Promise<{ token: string; error?: string }> => {
+    try {
+      const res = await fetch(`${API_BASE}/sync/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      if (!res.ok) return { token: "", error: await res.text() };
+      const data = await res.json();
+      localStorage.setItem(SK.syncToken, data.token);
+      setSyncToken(data.token);
+      return { token: data.token };
+    } catch (e: unknown) {
+      return { token: "", error: e instanceof Error ? e.message : "注册失败" };
+    }
+  }, []);
+
+  const syncAll = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
+    const token = localStorage.getItem(SK.syncToken);
+    if (!token) return { success: false, error: "未注册设备" };
+    try {
+      // Pull from server
+      const pullRes = await fetch(`${API_BASE}/sync/pull`, { headers: getAuthHeaders() });
+      if (!pullRes.ok) return { success: false, error: await pullRes.text() };
+      const serverData = await pullRes.json();
+
+      // Deep merge: server data wins for conflicts (server is canonical)
+      const mergeArrays = (a: unknown[] | undefined, b: unknown[] | undefined) => {
+        if (!a || a.length === 0) return b ?? [];
+        if (!b || b.length === 0) return a;
+        return b; // server wins
+      };
+      const mergeObjects = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): Record<string, unknown> => {
+        return { ...a, ...b };
+      };
+
+      if (serverData.completions) setCompletion(prev => ({ ...prev, ...(serverData.completions as CompletionState) }));
+      if (serverData.edits) setEdits(prev => ({ ...prev, ...(serverData.edits as EditState) }));
+      if (serverData.customTasks) setCustomTasks(prev => ({ ...prev, ...(serverData.customTasks as typeof customTasks) }));
+      if (serverData.kimiUrls) setKimiUrls(prev => ({ ...prev, ...(serverData.kimiUrls as typeof kimiUrls) }));
+      if (serverData.customBranches) setCustomBranches(prev => {
+        const existingIds = new Set(prev.map(c => c.id));
+        const merged = [...prev];
+        for (const cb of (serverData.customBranches as CustomBranch[])) {
+          if (!existingIds.has(cb.id)) merged.push(cb);
+        }
+        return merged;
+      });
+      if (serverData.activeBranches) setActiveBranches(prev => ({ ...prev, ...(serverData.activeBranches as typeof activeBranches) }));
+
+      // Push merged local state back to server
+      const snapshot = {
+        completions: JSON.parse(localStorage.getItem(SK.comp) || "{}"),
+        edits: JSON.parse(localStorage.getItem(SK.edits) || "{}"),
+        customTasks: JSON.parse(localStorage.getItem(SK.tasks) || "{}"),
+        kimiUrls: JSON.parse(localStorage.getItem(SK.kimi) || "{}"),
+        customBranches: JSON.parse(localStorage.getItem(SK.branches) || "[]"),
+        activeBranches: JSON.parse(localStorage.getItem(SK.active) || "{}"),
+      };
+      const pushRes = await fetch(`${API_BASE}/sync/push`, {
+        method: "POST", headers: { "Content-Type": "application/json", ...getAuthHeaders() }, body: JSON.stringify(snapshot),
+      });
+      if (!pushRes.ok) return { success: false, error: await pushRes.text() };
+
+      const now = new Date().toISOString();
+      localStorage.setItem(SK.lastSyncTime, now);
+      setLastSyncTime(now);
+      return { success: true };
+    } catch (e: unknown) {
+      return { success: false, error: e instanceof Error ? e.message : "同步失败" };
+    }
+  }, []);
+
   return {
     weeks, completion, edits, loaded, customBranches,
     toggleTask, isTaskCompleted, getTasks, addTask,
@@ -392,6 +471,7 @@ export function usePlanApi(weeksData: WeekPlan[]) {
     getBranchProgress, getDayProgress, getWeekProgress, getTotalProgress,
     updateTaskEdit, deleteTask, resetAll,
     isBranchActive, activateBranch, deactivateBranch,
+    syncToken, lastSyncTime, registerDevice, syncAll,
   };
 }
 

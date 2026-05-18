@@ -73,6 +73,19 @@ async function initDb() {
     week_id TEXT NOT NULL, day_index INTEGER NOT NULL, branch TEXT NOT NULL,
     PRIMARY KEY (week_id, day_index, branch)
   )`);
+
+  // Cloud sync tables
+  db.run(`CREATE TABLE IF NOT EXISTS sync_tokens (
+    token TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS sync_snapshots (
+    token TEXT PRIMARY KEY,
+    snapshot TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (token) REFERENCES sync_tokens(token)
+  )`);
   saveDb();
 
   // Seed if empty
@@ -316,6 +329,55 @@ app.get("/api/stats", (req, res) => {
     const bp = {};
     Object.keys(bs).forEach((b) => { bp[b] = bs[b].total === 0 ? 0 : Math.round((bs[b].completed / bs[b].total) * 100); });
     res.json({ total, completed, overall: total === 0 ? 0 : Math.round((completed / total) * 100), branches: bp });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ===== Cloud Sync API =====
+
+// Auth middleware
+function authenticate(req, res, next) {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith("Bearer ")) return res.status(401).json({ error: "Unauthorized" });
+  const token = auth.slice(7);
+  const row = dbGet("SELECT token FROM sync_tokens WHERE token=?", [token]);
+  if (!row) return res.status(401).json({ error: "Invalid token" });
+  dbRun("UPDATE sync_tokens SET last_seen=? WHERE token=?", [new Date().toISOString(), token]);
+  req.syncToken = token;
+  next();
+}
+
+// Register device
+app.post("/api/sync/register", (req, res) => {
+  try {
+    const crypto = require("crypto");
+    const token = crypto.randomBytes(16).toString("hex");
+    const now = new Date().toISOString();
+    dbRun("INSERT INTO sync_tokens (token, created_at, last_seen) VALUES (?, ?, ?)", [token, now, now]);
+    dbRun("INSERT INTO sync_snapshots (token, snapshot, updated_at) VALUES (?, ?, ?)", [token, "{}", now]);
+    saveDb();
+    res.json({ token });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Push snapshot
+app.post("/api/sync/push", authenticate, (req, res) => {
+  try {
+    const snapshot = JSON.stringify(req.body);
+    const now = new Date().toISOString();
+    dbRun("UPDATE sync_snapshots SET snapshot=?, updated_at=? WHERE token=?", [snapshot, now, req.syncToken]);
+    saveDb();
+    res.json({ success: true, timestamp: now });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Pull snapshot
+app.get("/api/sync/pull", authenticate, (req, res) => {
+  try {
+    const row = dbGet("SELECT snapshot, updated_at FROM sync_snapshots WHERE token=?", [req.syncToken]);
+    if (!row) return res.json({ completions: {}, edits: {}, customTasks: {}, kimiUrls: {}, customBranches: [], activeBranches: {} });
+    let data;
+    try { data = JSON.parse(row.snapshot); } catch { data = {}; }
+    res.json({ ...data, timestamp: row.updated_at });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
