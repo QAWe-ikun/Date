@@ -13,15 +13,5 @@ services:
       - app-data:/app/data
     restart: unless-stopped
 
-  ngrok:
-    image: ngrok/ngrok:latest
-    container_name: study-plan-ngrok
-    command: http http://app:3001 --authtoken=${NGROK_AUTHTOKEN}
-    depends_on:
-      - app
-    environment:
-      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
-    restart: unless-stopped
-
 volumes:
   app-data:

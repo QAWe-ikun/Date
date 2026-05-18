@@ -9,88 +9,99 @@
 - **子任务级追踪** — 每个任务可独立打勾、编辑、删除
 - **Kimi 会话集成** — 点击待办事项跳转 Kimi 学习，支持会话记忆
 - **日历视图** — 按月展示学习进度，点击日期跳转对应任务
+- **云同步** — 通过 Token 注册设备，多台设备间同步学习进度
 - **数据持久化** — 后端 SQLite 数据库保存所有数据
 
 ## 技术栈
 
 | 层级 | 技术 |
 |------|------|
-| 前端 | React 18 + TypeScript + Tailwind CSS + shadcn/ui |
-| 后端 | Express + SQLite3 |
+| 前端 | React 19 + TypeScript + Tailwind CSS + shadcn/ui |
+| 后端 | Express + sql.js (WASM SQLite) |
 | 构建 | Vite |
+| 部署 | Docker + localtunnel / ngrok |
 
-## 本地部署步骤
+## Docker 部署
 
-### 1. 克隆/进入项目目录
-
-```bash
-cd ./app
-```
-
-### 2. 安装依赖
+### 1. 构建并启动
 
 ```bash
-npm install
+cd app
+docker compose up --build -d
 ```
 
-### 3. 启动后端服务器
+### 2. 查看日志
 
 ```bash
-node server/server.cjs
+docker compose logs -f
 ```
 
-后端默认运行在 `http://localhost:3001`
-
-你会看到输出：`Server on port 3001`
-
-### 4. 启动前端开发服务器
-
-新建一个终端窗口，执行：
+### 3. 停止
 
 ```bash
-cd /mnt/agents/output/app
-npm run dev
+docker compose down
 ```
 
-前端默认运行在 `http://localhost:5173`
-
-#### 快捷方式：一键同时启动前后端
-
-如果你不想开两个终端窗口，可以用 `concurrently` 一键启动：
+数据库数据保存在 Docker 卷 `app-data` 中，`docker compose down` 不会删除数据。如需清除：
 
 ```bash
-cd /mnt/agents/output/app
-npm run dev:full
+docker compose down -v
 ```
-
-这条命令会同时启动后端（:3001）和前端开发服务器（:5173）。
-
-### 5. 浏览器访问
-
-打开浏览器访问 `http://localhost:5173`
 
 ---
 
-## 生产环境部署
+## 内网穿透部署（从外网访问本地服务）
 
-### 构建前端
+如果你想让手机、平板或其他电脑通过公网访问本地部署的学习计划，可以使用内网穿透工具。
 
-```bash
-cd /mnt/agents/output/app
-npm run build
-```
-
-构建输出在 `dist/` 目录。
-
-### 启动生产服务
+### 方式一：localtunnel（推荐，零注册）
 
 ```bash
-node server/server.cjs
+# 使用 npx 运行 localtunnel（无需全局安装）
+npx localtunnel --port 3001
 ```
 
-生产模式下，Express 会自动提供 `dist/` 目录的静态文件，访问 `http://localhost:3001` 即可。
+执行后会输出一个公网 URL，例如：
 
----
+```
+your url is: https://hot-falcons-invent.loca.lt
+```
+
+任何设备都能通过这个链接访问。
+
+**常用参数：**
+
+```bash
+# 固定子域名（如果可用）
+npx localtunnel --port 3001 --subdomain myplan
+
+# 打印请求日志
+npx localtunnel --port 3001 --print-requests
+```
+
+> **注意：** 每次重启 localtunnel 会分配不同的地址。关闭终端后链接失效。
+
+### 方式二：云服务器部署：云服务器部署
+
+1. 购买云服务器（阿里云 ECS / 腾讯云 CVM 等）
+2. 安装 Docker：`curl -fsSL https://get.docker.com | sh`
+3. 克隆项目到服务器
+4. 在服务器上运行：`docker compose up --build -d`
+5. 访问 `http://服务器IP:3001`
+
+如需域名访问，可在云服务器上配置 Nginx 反向代理：
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+    location / {
+        proxy_pass http://localhost:3001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
 
 ## 数据库
 
@@ -98,7 +109,7 @@ node server/server.cjs
 
 首次启动后端时会自动创建数据库表并导入26周计划数据。
 
-如需重置所有数据，点击页面右上角的刷新图标（↻），或调用 API：
+如需重置所有数据，点击页面右上角的刷新图标，或调用 API：
 
 ```bash
 curl -X POST http://localhost:3001/api/reset
@@ -138,10 +149,10 @@ curl -X POST http://localhost:3001/api/reset
 A: 确保后端服务器正在运行（`node server/server.cjs`）。前端优先连接后端API，如果API不可用会自动回退到localStorage，数据不会丢失。
 
 **Q: 如何修改端口？**  
-A: 后端端口在 `server/server.cjs` 中设置 `PORT` 环境变量。前端端口在 `vite.config.ts` 中配置。
+A: 后端端口通过 `PORT` 环境变量设置，例如 `PORT=8080 node server/server.cjs`。
 
 **Q: 自定义分支最多几个？**  
 A: 最多5个自定义分支，加上5个固定分支，总共10个。
 
-**Q: 如何在不同设备间同步数据？**  
-A: 将后端部署到云服务器，所有设备访问同一个后端地址即可同步。
+**Q: localtunnel 地址会变吗？**  
+A: 每次重新运行 localtunnel 会分配新的地址。如果需要固定地址，可以使用 `--subdomain` 参数（需域名可用）或改用 ngrok。
